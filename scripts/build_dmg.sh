@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build dist/Freefall.dmg: Freefall.app with its brain inside, for a Mac with
-# no Command Line Tools, no Python and no clone (macOS 14+, Apple silicon).
+# no Command Line Tools, no Python and no clone (macOS 13+, Intel x86_64).
 #
 #   scripts/build_dmg.sh             build, sign, and notarize when credentials are set
 #   scripts/build_dmg.sh --check     then run scripts/check_dmg.sh on the result
@@ -37,7 +37,7 @@ fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 START=$(date +%s)
 
 [ "$(uname -s)" = Darwin ] || fail "the DMG is built on macOS"
-[ "$(uname -m)" = arm64 ] || fail "the bundled runtime is Apple silicon only for now; build on an Apple silicon Mac"
+[ "$(uname -m)" = x86_64 ] || fail "the bundled runtime is Intel (x86_64) only in this build; build on an Intel Mac or the macos-26-intel runner"
 command -v swift >/dev/null 2>&1 || fail "Swift is missing on this build machine: xcode-select --install"
 
 pick_python() {

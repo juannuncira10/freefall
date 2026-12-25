@@ -145,6 +145,8 @@ class GeminiProvider:
         url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         self.timing = StreamTiming()
+        # Compress every screen image before it is uploaded to Google.
+        images = [f.compressed() for f in images]
         payload = build_payload(messages, images, max_tokens, self.thinking)
         retried = False
         while True:

@@ -491,29 +491,28 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        if let saved = d.string(forKey: "provider") {
+        let gemini = BrainLaunch.provider(named: "Gemini")
+        if let saved = d.string(forKey: "provider"),
+           BrainLaunch.providers.contains(where: { $0.name == saved }) {
             provider = saved
-            model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
+            let kept = d.string(forKey: "model") ?? ""
+            model = kept.isEmpty || (saved == "Gemini" && !kept.lowercased().hasPrefix("gemini")) ? gemini.defaultModel : kept
         } else if Self.existingInstall(d) {
-            // An install from before the first-model pick saved the provider
-            // only when it changed: its implicit choice was OpenAI. Keep it
-            // (and save it), so the consent it gave names the same company.
-            let kept = d.string(forKey: "model") ?? "gpt-6-luna"
-            provider = "OpenAI"
-            model = kept
-            d.set("OpenAI", forKey: "provider")
-            d.set(kept, forKey: "model")
+            // Older builds stored OpenRouter, OpenAI, Anthropic, DeepSeek or
+            // Local. This build uses Google Gemini from Google AI Studio only.
+            provider = "Gemini"
+            let kept = d.string(forKey: "model") ?? ""
+            model = kept.lowercased().hasPrefix("gemini") ? kept : gemini.defaultModel
+            d.set("Gemini", forKey: "provider")
+            d.set(model, forKey: "model")
         } else {
-            // Never chosen: the first model that works with what is already on
-            // this Mac (saved keys now; the Codex and Ollama checks refine it
-            // in pickFirstModel). Nothing is sent before the disclosure names
-            // this provider's company.
+            // Never chosen: Gemini when its key is saved, else the scripted
+            // Demo dry run until the key is pasted.
             let first = ModelChoice.firstWorking(keySaved: { AppState.keyPresence.has($0) }, chatgpt: .unchecked,
                                                  ollamaModels: [])
             provider = first.provider
             model = first.model
-            // didSet does not run in init: save the pick, or the next launch
-            // would see an existing install and fall back to OpenAI.
+            // didSet does not run in init: save the pick.
             d.set(first.provider, forKey: "provider")
             d.set(first.model, forKey: "model")
             d.set(true, forKey: "providerPickedForMe")
@@ -534,16 +533,19 @@ final class AppState: ObservableObject {
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
-        speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        // Local and on-device speech models are off in this Intel build.
+        speechModel = ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
-        voiceLocal = d.bool(forKey: "voiceLocal")
+        voiceLocal = false
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
-        voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
-        voiceName = d.string(forKey: "voiceName") ?? ""
+        // Replies use the macOS system voice only; no OpenAI key or local model.
+        let savedEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system
+        voiceEngine = .system
+        voiceName = savedEngine == .system ? (d.string(forKey: "voiceName") ?? "") : ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         // Only the app's own store reads and writes the task history file: a
@@ -578,11 +580,10 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
-    /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    /// The voice is set to stay on this Mac: the Whisper server or a speech
-    /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
-    var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    /// No local speech model or Whisper server is used: speech-to-text is
+    /// cloud Gemini, with the same Gemini API key.
+    var voiceKeptLocal: Bool { false }
+    var brainArguments: [String] { [] }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -606,9 +607,9 @@ final class AppState: ObservableObject {
     /// "Voice stays on this Mac" turned on or off: Live streams the microphone
     /// to its model, so turning it on ends Live; then restart our brain.
     func setVoiceLocal(_ on: Bool) {
-        voiceLocal = on
-        if on && live { endLive(notify: true) }
-        brainSettingsChanged()
+        // Local speech is disabled in this build.
+        voiceLocal = false
+        speechModel = ""
     }
 
     // MARK: - What leaves the Mac
@@ -618,7 +619,7 @@ final class AppState: ObservableObject {
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                              openAIKey: false, localBaseURL: nil,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
@@ -1017,10 +1018,9 @@ final class AppState: ObservableObject {
         overlay.drawing.setVisibleToModel(drawingsVisible)
         cfg.speakLive = liveVoice
         cfg.speech = speechSettings
-        // Read only when the cloud voice is picked; it stays in this process.
-        cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
-        // Push to talk's last path: Apple's speech, on this Mac only.
-        cfg.onDeviceSpeech = AppleOnDeviceSpeech()
+        // Cloud Gemini only: no OpenAI voice key and no Apple on-device recognizer.
+        cfg.speechKey = { nil }
+        cfg.onDeviceSpeech = nil
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)

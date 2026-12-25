@@ -55,7 +55,7 @@ DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 IN_RATE = 16_000
 OUT_RATE = 24_000
 KEEPALIVE_S = 0.1  # zero PCM every 100 ms while the mic sends nothing
-MAX_EDGE = 1280  # screen frames: at most 1280 px on the longest edge
+MAX_EDGE = 1024  # screen frames sent to Gemini Live: at most 1024 px on the longest edge
 TEXT_TURN_MODELS = ("gemini-live-1",)  # duplex models take no text turns
 
 
@@ -93,17 +93,17 @@ def create_event(
     return ev
 
 
-def fit_frame(frame: Frame, max_edge: int = MAX_EDGE) -> bytes:
-    """The frame's JPEG, scaled down when its longest edge passes `max_edge`."""
-    if max(frame.width, frame.height) <= max_edge:
+def fit_frame(frame: Frame, max_edge: int = MAX_EDGE, quality: int = 60) -> bytes:
+    """The frame's JPEG, compressed and scaled down for the cloud model."""
+    if max(frame.width, frame.height) <= max_edge and len(frame.jpeg) <= 180_000:
         return frame.jpeg
     from PIL import Image
 
     with Image.open(BytesIO(frame.jpeg)) as im:
-        im = im.convert("RGB")
-        im.thumbnail((max_edge, max_edge))
+        rgb = im.convert("RGB")
+        rgb.thumbnail((max_edge, max_edge))
         buf = BytesIO()
-        im.save(buf, "JPEG", quality=80)
+        rgb.save(buf, "JPEG", quality=quality, optimize=True)
     return buf.getvalue()
 
 

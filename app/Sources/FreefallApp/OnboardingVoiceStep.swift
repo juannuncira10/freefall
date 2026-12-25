@@ -26,33 +26,26 @@ extension OnboardingView {
             .accessibilityElement(children: .ignore)
             .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
 
-            speechModelList
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Speech to text").font(.system(.headline)).foregroundStyle(OB.ink)
+                    .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
+                Text("Your voice goes to Google Gemini with your Gemini API key. Local speech models are off in this build.")
+                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            }
 
             OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
                      isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
             if state.voiceOn {
                 HStack(spacing: 12) {
-                    OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
-                               selection: Binding(get: { state.voiceEngine }, set: { e in
-                                   state.voiceEngine = e
-                                   state.voiceName = ""
-                               }))
                     Button { state.playTestReply() } label: {
                         Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(OBSecondaryButton())
                     .obControl("Play a test reply", hint: "Speaks one sample line in the chosen voice. No microphone needed.")
                 }
-                Text(voiceNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                Text("Spoken on this Mac. Nothing leaves it.").font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { if !isStatic { speech.refresh() } }
-    }
-
-    var voiceNote: String {
-        if state.voiceEngine == .system { return "Spoken on this Mac. Nothing leaves it." }
-        return state.keyIsSaved("OPENAI_API_KEY")
-            ? "Each reply's text goes to OpenAI." : "Needs an OpenAI key. Until then it speaks on this Mac."
     }
 
     // MARK: Speech to text

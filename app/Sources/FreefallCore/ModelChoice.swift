@@ -34,23 +34,18 @@ public enum ModelChoice {
     }
 
     /// The offer for the selected provider, nil when it can already work.
-    /// A Codex CLI signed in with ChatGPT comes first (no key to paste), then
-    /// a provider whose key is already saved, then Settings.
+    /// This build uses Gemini only, so the offer is Gemini or Settings.
     public static func offer(provider name: String, chatgpt: ChatGPTPlan.SignIn,
                              keySaved: (String) -> Bool) -> Offer? {
         guard needsRealModel(provider: name, keySaved: keySaved) else { return nil }
         let p = BrainLaunch.provider(named: name)
-        let why = p.scripted ? demoNotice : "\(p.name) needs a key before it can work."
-        if chatgpt.usable {
-            return Offer(provider: ChatGPTPlan.providerName, title: "Use my ChatGPT plan",
-                         note: why + " You are signed in to ChatGPT in the Codex CLI, so Freefall can use that plan with no API key.")
-        }
+        let why = p.scripted ? demoNotice : "\(p.name) needs a Gemini API key before it can work."
         if let ready = BrainLaunch.providers.first(where: { q in q.keyAccount.map(keySaved) ?? false }) {
             return Offer(provider: ready.name, title: "Use \(ready.name)",
                          note: why + " Your \(ready.name) key is already saved.")
         }
-        return Offer(provider: nil, title: "Pick a real model",
-                     note: why + (p.scripted ? "" : " Paste it in Settings > Models, or pick another model."))
+        return Offer(provider: nil, title: "Paste my Gemini key",
+                     note: why + (p.scripted ? "" : " Get a free key at aistudio.google.com/apikey and paste it in Settings > Models."))
     }
 
     /// Saving a key while the Demo model is selected selects that key's
@@ -58,9 +53,8 @@ public enum ModelChoice {
     /// model. Any other selection is the user's own choice and is kept.
     // MARK: - The benchmark's best for the first provider that works
 
-    /// The one default: the OpenRouter provider on its benchmark best overall
-    /// (model_picks.json), the same as the brain's `Config.provider`.
-    public static let defaultProvider = "OpenRouter"
+    /// The one cloud provider in this build: Gemini from Google AI Studio.
+    public static let defaultProvider = "Gemini"
     public static var defaultModel: String { preselectedModel(provider: defaultProvider) }
     public static var defaultSpec: String { BrainLaunch.spec(provider: defaultProvider, model: defaultModel) }
 
@@ -102,29 +96,17 @@ public enum ModelChoice {
     /// sent (AppState.connect waits for that consent).
     public static func firstWorking(keySaved: (String) -> Bool, chatgpt: ChatGPTPlan.SignIn,
                                     ollamaModels: [String], picks: ModelPicks = .shared) -> (provider: String, model: String) {
-        let keyed = keyedProviders
-        let measured = picks.measuredSafeOrder(vendors: keyed.map(\.vendor))
-        for vendor in measured {
-            if let p = keyed.first(where: { $0.vendor == vendor }), let account = p.keyAccount, keySaved(account) {
-                return (p.name, preselectedModel(provider: p.name, picks: picks))
-            }
+        // Only Gemini is a real model here. With its key saved, use it;
+        // without a key, the scripted Demo dry run until the key is pasted.
+        if let g = BrainLaunch.providers.first(where: { $0.name == "Gemini" }),
+           let account = g.keyAccount, keySaved(account) {
+            return (g.name, preselectedModel(provider: g.name, picks: picks))
         }
-        if chatgpt.usable { return (ChatGPTPlan.providerName, BrainLaunch.provider(named: ChatGPTPlan.providerName).defaultModel) }
-        for p in keyed where !measured.contains(p.vendor) {
-            let model = preselectedModel(provider: p.name, picks: picks)
-            if let account = p.keyAccount, keySaved(account), !picks.unsafe(model) { return (p.name, model) }
-        }
-        if let vision = visionModel(ollamaModels) { return ("Local", vision) }
         return ("Demo", BrainLaunch.provider(named: "Demo").defaultModel)
     }
 
-    /// Whether `firstWorking` could still find a better model once the slow
-    /// checks (Codex sign-in, Ollama's list) answer: anything below the ChatGPT plan.
-    public static func mayImprove(provider name: String, picks: ModelPicks = .shared) -> Bool {
-        let vendor = BrainLaunch.provider(named: name).vendor
-        if name == ChatGPTPlan.providerName { return false }
-        return !picks.measuredSafeOrder(vendors: keyedProviders.map(\.vendor)).contains(vendor)
-    }
+    /// No slow background check can improve the Gemini-only pick.
+    public static func mayImprove(provider name: String, picks: ModelPicks = .shared) -> Bool { false }
 
     public static func providerAfterSavingKey(current name: String, account: String) -> String? {
         guard BrainLaunch.provider(named: name).scripted else { return nil }

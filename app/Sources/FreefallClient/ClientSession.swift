@@ -141,6 +141,12 @@ public final class ClientSession {
             (planning || busy || !executor.held.isEmpty)
     }
     var capturer: ScreenCapturer?
+    /// Screen capture runs only on demand: while the user talks, while a
+    /// request is being planned or acted on, or while Live is on. Idle time
+    /// captures and sends nothing, which avoids continuous uploads and 429s.
+    var captureWanted = false
+    var captureBusy = false
+    var captureIdleTimer: DispatchWorkItem?
     var tap: UserInputTap?
     /// Replaced in tests, so no real input tap is needed.
     var makeTap: (SessionClock) -> UserInputTap = { UserInputTap(clock: $0) }
@@ -337,6 +343,9 @@ public final class ClientSession {
         lockObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         lockObservers.removeAll()
         capturing = true  // no more retries
+        captureWanted = false
+        captureIdleTimer?.cancel()
+        captureIdleTimer = nil
         cancelCaptureRestart()
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
@@ -395,7 +404,7 @@ public final class ClientSession {
         }
         brainVerified = true
         if config.captureEnabled {
-            startCapture()
+            // Capture starts on demand: talk key, submitted request or Live.
         } else if config.blankFrames {
             startBlankFrames()
         }
@@ -421,6 +430,7 @@ public final class ClientSession {
 
     func startCapture() {
         guard !sharingStoppedByUser else { return }  // the user stopped sharing: only a new session shares again
+        captureWanted = true
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onHold = { [weak self] why, since in
@@ -511,7 +521,7 @@ public final class ClientSession {
     /// capture that stopped itself (Private mode's shared app exited) stays
     /// stopped, even when a restart was already waiting.
     func restartsCapture(_ source: ScreenCapturer) -> Bool {
-        !closed && !sharingStoppedByUser && capturer === source && !source.stopped
+        !closed && !sharingStoppedByUser && captureWanted && capturer === source && !source.stopped
     }
 
     func cancelCaptureRestart() {
@@ -533,7 +543,7 @@ public final class ClientSession {
     /// the user is on then. Each try in a row waits longer, unless `delay`
     /// says otherwise; a newer schedule replaces a waiting one.
     func scheduleCaptureRestart(of source: ScreenCapturer, after delay: TimeInterval? = nil, why: String) {
-        guard !closed, !sharingStoppedByUser else { return }
+        guard !closed, !sharingStoppedByUser, captureWanted else { return }
         cancelCaptureRestart()
         let wait = delay ?? Self.captureRestartDelay(after: captureRestarts)
         captureRestarts += 1
@@ -584,7 +594,7 @@ public final class ClientSession {
     /// starts again after a second, not after its next wait.
     func screensWoke(why: String = "capture: the displays woke") {
         screensAsleep = false
-        guard !sharingStoppedByUser, captureRestarts > 0, captureRestart != nil || !capturing, let c = capturer else { return }
+        guard captureWanted, !sharingStoppedByUser, captureRestarts > 0, captureRestart != nil || !capturing, let c = capturer else { return }
         scheduleCaptureRestart(of: c, after: 1, why: why)
     }
 
@@ -636,7 +646,7 @@ public final class ClientSession {
         let ws = NSWorkspace.shared.notificationCenter
         let retry: (Notification) -> Void = { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                guard let self, self.connection.isOpen, !self.capturing, !self.sharingStoppedByUser else { return }
+                guard let self, self.connection.isOpen, self.captureWanted, !self.capturing, !self.sharingStoppedByUser else { return }
                 self.capturer?.stop()
                 self.events.log("capture: retrying target app")
                 self.startCapture()
@@ -657,6 +667,61 @@ public final class ClientSession {
         return o
     }
 
+    // MARK: - On-demand capture
+
+    /// Start capture now (talk key, submitted request, Live). Does nothing
+    /// when capture is disabled or the user stopped sharing.
+    func requestCapture() {
+        guard config.captureEnabled, !sharingStoppedByUser, !closed else { return }
+        cancelCaptureIdleStop()
+        captureWanted = true
+        if !capturing { startCapture() }
+    }
+
+    func cancelCaptureIdleStop() {
+        captureIdleTimer?.cancel()
+        captureIdleTimer = nil
+    }
+
+    /// Stop capture after `after` seconds without an active task or Live.
+    func scheduleCaptureIdleStop(after: TimeInterval = 5) {
+        captureIdleTimer?.cancel()
+        guard captureWanted else { captureIdleTimer = nil; return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.captureIdleTimer = nil
+            guard self.captureWanted, !self.captureBusy, self.live == nil, !self.listeningTalk else { return }
+            self.stopCaptureOnDemand()
+        }
+        captureIdleTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: work)
+    }
+
+    /// Push to talk is held: keep capture alive until the request finishes.
+    var listeningTalk = false
+
+    func stopCaptureOnDemand() {
+        captureWanted = false
+        captureBusy = false
+        cancelCaptureIdleStop()
+        cancelCaptureRestart()
+        let c = capturer
+        capturer = nil
+        capturing = false
+        c?.stop()
+    }
+
+    /// A brain label changed: keep capture while it works, stop it when idle.
+    func noteBrainActivity(_ label: String) {
+        if label == "Thinking" || label == "Working" {
+            captureBusy = true
+            cancelCaptureIdleStop()
+        } else {
+            captureBusy = false
+            scheduleCaptureIdleStop(after: 5)
+        }
+    }
+
     // MARK: - Outgoing
 
     func send<T: Encodable>(_ type: String, _ payload: T) {
@@ -672,6 +737,7 @@ public final class ClientSession {
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
+        requestCapture()  // a request needs a fresh screen image
         resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
@@ -743,7 +809,10 @@ public final class ClientSession {
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
-        talk.begin(keeping: config.onDeviceSpeech != nil)
+        requestCapture()  // capture only while the user is talking
+        listeningTalk = true
+        cancelCaptureIdleStop()
+        talk.begin(keeping: false)  // no Apple on-device fallback in this build
     }
 
     /// Push to talk released. Carries the pointer at that moment, so a spoken
@@ -751,8 +820,10 @@ public final class ClientSession {
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
         talk.end()
+        listeningTalk = false
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        scheduleCaptureIdleStop(after: 15)  // transcription may take a moment before the task starts
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -798,6 +869,9 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        requestCapture()
+        captureBusy = true
+        cancelCaptureIdleStop()
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
@@ -806,6 +880,8 @@ public final class ClientSession {
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
         voice.flush()
+        captureBusy = false
+        scheduleCaptureIdleStop(after: 5)
     }
 
     func answerAX(_ q: AXQuery) {
@@ -1069,6 +1145,7 @@ public final class ClientSession {
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
                 planning = l.label == "Thinking" || l.label == "Working"
+                noteBrainActivity(l.label)
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
@@ -1113,6 +1190,13 @@ public final class ClientSession {
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
+                if t.state == "active" || t.state == "queued" {
+                    captureBusy = true
+                    cancelCaptureIdleStop()
+                } else {
+                    captureBusy = false
+                    scheduleCaptureIdleStop(after: 5)
+                }
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 events.task(t)
             }
@@ -1121,6 +1205,13 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
+                if l.on {
+                    captureBusy = true
+                    cancelCaptureIdleStop()
+                } else {
+                    captureBusy = false
+                    scheduleCaptureIdleStop(after: 5)
+                }
                 if !l.on { voice.flush() }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }

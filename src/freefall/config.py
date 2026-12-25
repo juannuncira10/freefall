@@ -185,14 +185,16 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
-    decider: str = "openai:gpt-6-luna"
+    # One cloud provider: Google Gemini from Google AI Studio (free API key).
+    provider: str = "gemini:gemini-3.5-flash-lite"
+    # Offline safety heuristics: no second company and no local model needed.
+    decider: str = "local"
     dry_run: bool = True
 
-    # capture
-    max_edge: int = 1280
-    fps: float = 4.0
-    jpeg_quality: int = 70
+    # capture (the app captures on demand; these keep images small before upload)
+    max_edge: int = 1024
+    fps: float = 2.0
+    jpeg_quality: int = 55
     change_threshold: float = 1.5  # mean abs diff (0..255) on a small gray thumbnail; 4x this for one 4x4 cell
     heartbeat_s: float = 2.0  # keep a frame at least this often even if unchanged
     ring_size: int = 8
@@ -251,8 +253,8 @@ class Config:
     # ws:// to a host that is not this Mac is refused unless this is set.
     dexter_allow_cleartext: bool = False
 
-    # voice
-    stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
+    # voice: cloud Gemini with the same Gemini API key (no local model / Whisper server)
+    stt: str = "gemini:gemini-3.5-flash-lite"
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""

@@ -2,6 +2,12 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
+/// Height of the activity area, measured without macOS 14's onGeometryChange.
+private struct ActivityHeightPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// Menu-bar popover: ask, pick a mode, watch the steps. Width 360.
 struct PopoverView: View {
     @ObservedObject var state: AppState
@@ -49,10 +55,13 @@ struct PopoverView: View {
                 // Its natural height until the screen runs out; then only the
                 // answer, the steps and Recent scroll, and the controls stay.
                 ScrollView {
-                    activity.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { activityHeight = $0 }
+                    activity
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: ActivityHeightPreferenceKey.self, value: g.size.height)
+                        })
+                        .onPreferenceChange(ActivityHeightPreferenceKey.self) { activityHeight = $0 }
                 }
                 .frame(idealHeight: activityHeight, maxHeight: activityHeight)
-                .scrollBounceBehavior(.basedOnSize)
             } else {
                 activity
             }
@@ -65,7 +74,6 @@ struct PopoverView: View {
         .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
         // Typing goes to the ask field when the box opens, not to a button
         // (a space pressed the gear); CommandBoxFocus does it in AppKit too.
-        .defaultFocus($askFocused, true)
         .onAppear { askFocused = true }
     }
 
