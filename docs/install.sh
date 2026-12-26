@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 #
-# macOS 14+: downloads Freefall-macOS.dmg from the latest release of
+# macOS 13+: downloads Freefall-macOS.dmg from the latest release of
 # https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release, copies
 # Freefall.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
@@ -96,7 +96,7 @@ download_checked() {
 install_macos() {
   ver=$(sw_vers -productVersion 2>/dev/null || echo 0)
   major=${ver%%.*}
-  [ "$major" -ge 14 ] 2>/dev/null || fail "Freefall needs macOS 14 or newer (this Mac has $ver)."
+  [ "$major" -ge 13 ] 2>/dev/null || fail "Freefall needs macOS 13 or newer (this Mac has $ver)."
   command -v hdiutil >/dev/null 2>&1 || fail "hdiutil not found"
 
   if [ -n "${FREEFALL_INSTALL_DIR:-}" ]; then

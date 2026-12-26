@@ -125,12 +125,21 @@ public enum UpdateCheck {
 
     public static let module = ["-m", "freefall.cli", "update"]
 
+    /// The update platform of this build's architecture (Intel x86_64 or arm64).
+    public static var platform: String {
+        #if arch(x86_64)
+        return "macos-x86_64"
+        #else
+        return "macos-arm64"
+        #endif
+    }
+
     public static func checkArguments(current: String) -> [String] {
-        module + ["check", "--json", "--current", current, "--platform", "macos-arm64"]
+        module + ["check", "--json", "--current", current, "--platform", platform]
     }
 
     public static func downloadArguments(current: String, to dir: String) -> [String] {
-        module + ["download", "--json", "--progress", "--current", current, "--platform", "macos-arm64", "--to", dir]
+        module + ["download", "--json", "--progress", "--current", current, "--platform", platform, "--to", dir]
     }
 
     // MARK: - When to check and when to install

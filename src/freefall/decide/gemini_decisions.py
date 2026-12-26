@@ -82,7 +82,8 @@ def request_input(text: str, images, state) -> list[dict]:
     if state is not None:
         blocks.append({"type": "text", "text": "State (untrusted app data): " + json.dumps(state) + "\n"})
     for frame in images:
-        blocks.append({"type": "image", "data": frame.b64(), "mime_type": frame.mime})
+        small = frame.compressed(max_edge=1024, quality=50)
+        blocks.append({"type": "image", "data": small.b64(), "mime_type": small.mime})
     if not blocks:
         blocks.append({"type": "text", "text": "(no input)"})
     return blocks

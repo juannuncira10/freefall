@@ -26,8 +26,16 @@ public enum OpenTarget: Equatable, Sendable {
         guard ["http", "https", "mailto"].contains(scheme) else { throw LinkError.scheme }
         guard text.count <= 200, !text.contains("\\"),
               let decoded = text.removingPercentEncoding,
-              decoded.rangeOfCharacter(from: .controlCharacters) == nil,
-              let url = URL(string: text, encodingInvalidCharacters: false),
+              decoded.rangeOfCharacter(from: .controlCharacters) == nil else { throw LinkError.invalid }
+        // encodingInvalidCharacters: false needs macOS 14; URL(string:) on
+        // macOS 13 is already strict (RFC 3986), so it refuses the same text.
+        let url: URL?
+        if #available(macOS 14.0, *) {
+            url = URL(string: text, encodingInvalidCharacters: false)
+        } else {
+            url = URL(string: text)
+        }
+        guard let url,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user == nil, parts.password == nil else { throw LinkError.invalid }
         if scheme == "mailto" {

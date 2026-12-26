@@ -54,6 +54,29 @@ class Frame:
     def mime(self) -> str:
         return "image/jpeg"
 
+    def compressed(self, max_edge: int = 1024, quality: int = 55, max_bytes: int = 180_000) -> "Frame":
+        """A smaller JPEG for the cloud model: longest edge <= max_edge and a
+        modest byte size. Keeps the frame's geometry (width/height change only
+        when it is scaled down; normalized coordinates do not depend on it).
+        A frame that is already small enough is returned unchanged."""
+        if max(self.width, self.height) <= max_edge and len(self.jpeg) <= max_bytes:
+            return self
+        from dataclasses import replace
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(self.jpeg)) as im:
+            rgb = im.convert("RGB")
+            rgb.thumbnail((max_edge, max_edge))
+            buf = BytesIO()
+            rgb.save(buf, "JPEG", quality=quality, optimize=True)
+            data = buf.getvalue()
+            w, h = rgb.size
+        if len(data) >= len(self.jpeg) and max(self.width, self.height) <= max_edge:
+            return self
+        return replace(self, jpeg=data, width=w, height=h)
+
     def b64(self) -> str:
         return base64.b64encode(self.jpeg).decode("ascii")
 

@@ -42,11 +42,7 @@ LOCAL_DEFAULT = "qwen3-vl:4b-instruct"
 # Each provider's model when the benchmark has no pick for it, in the app's
 # Settings order (BrainLaunch.providers). Kept in step with the app.
 STATIC_DEFAULTS = (
-    ("openrouter", "anthropic/claude-haiku-5.5"),
-    ("openai", "gpt-6-luna"),
-    ("anthropic", "claude-haiku-5-5"),
-    ("gemini", "gemini-3.1-flash-lite"),
-    ("deepseek", "deepseek-flash"),
+    ("gemini", "gemini-3.5-flash-lite"),
 )
 
 # Ollama names that take images. Kept in step with ModelChoice.visionHints.
@@ -106,8 +102,8 @@ def default_model(vendor: str, data: dict | None = None) -> str | None:
 
 
 def default_spec(data: dict | None = None) -> str:
-    """The one default spec, the same as Config.provider and the app's."""
-    return f"openrouter:{default_model('openrouter', data)}"
+    """The one cloud default: Google Gemini from Google AI Studio."""
+    return f"gemini:{default_model('gemini', data)}"
 
 
 def measured_safe_order(data: dict | None = None) -> list[str]:
@@ -137,17 +133,7 @@ def pick(
     ollama_models: Callable[[], list[str]],
     data: dict | None = None,
 ) -> str:
-    """The spec to use. The two slow checks are called only when needed."""
-    measured = measured_safe_order(data)
-    for vendor in measured:
-        if has_key(vendor):
-            return f"{vendor}:{default_model(vendor, data)}"
-    if chatgpt_signed_in():
-        return CHATGPT_SPEC
-    for vendor, _ in STATIC_DEFAULTS:
-        model = default_model(vendor, data)
-        if vendor not in measured and model and not unsafe(model, data) and has_key(vendor):
-            return f"{vendor}:{model}"
-    if vision := vision_model(ollama_models()):
-        return f"ollama:{vision}"
+    """The spec to use: Gemini when its key is saved, else the scripted Demo dry run."""
+    if has_key("gemini"):
+        return f"gemini:{default_model('gemini', data)}"
     return DEMO_SPEC

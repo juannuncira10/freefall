@@ -12,7 +12,7 @@
 # permissions when you rebuild (public #831; see app/scripts/bundle.sh for
 # which identity, and the build output for how to undo it).
 #
-# Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
+# Needs macOS 13+ (Intel x86_64 or Apple silicon), the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
 # which fetches Python for you). Installs pinned dependencies only, into
 # .venv inside this folder. Writes one small file that tells the app where
 # its brain lives: ~/Library/Application Support/Freefall/brain.json.
@@ -39,7 +39,7 @@ START=$(date +%s)
 
 [ "$(uname -s)" = Darwin ] || fail "Freefall runs on macOS only."
 MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
-[ "$MACOS_MAJOR" -ge 14 ] || fail "Freefall needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
+[ "$MACOS_MAJOR" -ge 13 ] || fail "Freefall needs macOS 13 or newer (this Mac has $(sw_vers -productVersion))."
 
 # ---------------------------------------------------------------- Python brain
 step "Python brain (.venv)"
@@ -58,26 +58,19 @@ pick_python() {
 if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
   rm -rf "$VENV"
   if [ -n "$UV" ]; then
-    # On-device speech has no wheels for 3.14 yet: prefer 3.12 or 3.13 if one is here.
-    "$UV" venv --quiet --no-python-downloads --python ">=3.12,<3.14" "$VENV" 2>/dev/null \
-      || "$UV" venv --quiet --python ">=3.11" "$VENV"
+    "$UV" venv --quiet --python ">=3.11" "$VENV"
   else
     PY="$(pick_python)" || fail "Python 3.11 or newer is missing. Install uv (https://docs.astral.sh/uv/) or Python from python.org or Homebrew (brew install python)."
     "$PY" -m venv "$VENV"
   fi
 fi
 echo "    $("$VENV/bin/python" --version) at $VENV"
-# On-device speech (the local-stt extra, pinned in pyproject.toml) is installed
-# here when this Python has its wheels (3.12 or 3.13). Nothing installs Python
-# packages later: Settings > Voice only downloads the model files.
-TARGET="$ROOT"
-if "$VENV/bin/python" -c 'import sys; sys.exit(0 if (3, 12) <= sys.version_info[:2] < (3, 14) else 1)' 2>/dev/null; then
-  TARGET="$ROOT[local-stt]"
-fi
+# Cloud-only brain: Gemini over HTTPS. No local speech models or on-device
+# speech extras are installed.
 if [ -n "$UV" ]; then
-  "$UV" pip install --quiet --python "$VENV/bin/python" -e "$TARGET"
+  "$UV" pip install --quiet --python "$VENV/bin/python" -e "$ROOT"
 else
-  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -e "$TARGET"
+  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -e "$ROOT"
 fi
 "$VENV/bin/python" -m freefall.cli --version >/dev/null || fail "the brain did not import; see the pip output above"
 echo "    brain installed (pinned dependencies)"

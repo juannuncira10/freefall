@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import CoreImage
 import CoreMedia
 import Foundation
@@ -35,11 +36,12 @@ public struct CapturedFrame: Sendable {
 }
 
 public struct CaptureOptions: Sendable {
-    public var maxFPS: Double = 4
-    public var maxEdge: Int = 1280
-    public var jpegQuality: Double = 0.7
+    // On-demand capture for Gemini: at most 2 fps, 1024 px long edge, JPEG 0.6.
+    public var maxFPS: Double = 2
+    public var maxEdge: Int = 1024
+    public var jpegQuality: Double = 0.6
     /// Send at least one frame this often even when nothing changed (s).
-    public var heartbeat: Double = 1.0
+    public var heartbeat: Double = 2.0
     /// Let the model see Freefall's own windows (overlay, popover).
     public var includeOwnWindows = false
     /// Black out password manager windows (PasswordManagers) in every frame,
@@ -584,11 +586,40 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var watchdog: DispatchSourceTimer?
     /// The stream's current content filter, for `snapshot`.
     var snapshotFilter: SCContentFilter?
-    /// One fresh picture with the stream's own filter and `cfg`, or nil.
+    /// One fresh picture of the display, cropped to `cfg.sourceRect` and
+    /// scaled to `cfg.width` x `cfg.height`, or nil. Uses CGDisplayCreateImage
+    /// so it builds and runs on macOS 13 (SCScreenshotManager needs macOS 14).
     /// Replaceable in tests.
     lazy var snapshot: (SCStreamConfiguration, @escaping (CVPixelBuffer?) -> Void) -> Void = { [weak self] cfg, done in
-        guard let filter = self?.snapshotFilter else { return done(nil) }
-        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: cfg) { sb, _ in done(sb?.imageBuffer) }
+        guard let self, let image = CGDisplayCreateImage(self.fullDisplay.id) else { return done(nil) }
+        let scale = CGFloat(max(1, self.fullDisplay.scale))
+        var crop = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let src = cfg.sourceRect
+        if src.width > 0, src.height > 0 {
+            crop = CGRect(x: src.origin.x * scale, y: src.origin.y * scale,
+                          width: src.width * scale, height: src.height * scale).integral.intersection(crop)
+        }
+        guard !crop.isEmpty, let cropped = image.cropping(to: crop) else { return done(nil) }
+        done(Self.pixelBuffer(from: cropped, width: max(1, cfg.width), height: max(1, cfg.height)))
+    }
+
+    /// A CGImage drawn into a BGRA CVPixelBuffer of the given size.
+    static func pixelBuffer(from image: CGImage, width: Int, height: Int) -> CVPixelBuffer? {
+        var pb: CVPixelBuffer?
+        let attrs: [String: Any] = [kCVPixelBufferCGImageCompatibilityKey as String: true,
+                                    kCVPixelBufferCGBitmapContextCompatibilityKey as String: true]
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+                                  attrs as CFDictionary, &pb) == kCVReturnSuccess, let pb else { return nil }
+        CVPixelBufferLockBaseAddress(pb, [])
+        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+        guard let base = CVPixelBufferGetBaseAddress(pb),
+              let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return pb
     }
 
     /// ScreenCaptureKit can stop calling back on a quiet display (a still

@@ -79,7 +79,7 @@ struct OnboardingView: View {
             guideTask?.cancel()
             state.testVoice?.stop()
         }
-        .onChange(of: flow.step) { _, step in if !isStatic { remember(step) } }
+        .onChange(of: flow.step) { step in if !isStatic { remember(step) } }
         // Back from System Settings: pick up a switch turned on there.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             mic.refresh()
